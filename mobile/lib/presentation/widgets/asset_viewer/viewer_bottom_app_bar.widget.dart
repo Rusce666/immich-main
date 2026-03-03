@@ -15,7 +15,6 @@ class ViewerBottomAppBar extends ConsumerWidget {
     if (!showControls) {
       opacity = 0.0;
     }
-
     return IgnorePointer(
       ignoring: opacity < 1.0,
       child: AnimatedOpacity(
