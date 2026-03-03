@@ -2,39 +2,63 @@
   import { locale } from '$lib/stores/preferences.store';
   import { getAssetMediaUrl } from '$lib/utils';
   import { getAssetResolution, getFileSize } from '$lib/utils/asset-utils';
+  import { type DifferingMetadataFields, METADATA_FIELD_KEYS, type MetadataFieldKey } from '$lib/utils/duplicate-utils';
   import { getAltText } from '$lib/utils/thumbnail-util';
   import { fromISODateTime, fromISODateTimeUTC, toTimelineAsset } from '$lib/utils/timeline-util';
   import { type AssetResponseDto, getAllAlbums } from '@immich/sdk';
   import { Icon } from '@immich/ui';
   import {
-    mdiBookmarkOutline,
+    mdiAlbum,
+    mdiBrightness6,
     mdiCalendar,
-    mdiClock,
-    mdiFile,
+    mdiCamera,
+    mdiCameraIris,
+    mdiCameraOutline,
+    mdiClockEditOutline,
+    mdiCrosshairsGps,
+    mdiEarth,
+    mdiFileClockOutline,
+    mdiFileEditOutline,
+    mdiFileImageOutline,
     mdiFitToScreen,
     mdiFolderOutline,
     mdiHeart,
     mdiImageMultipleOutline,
-    mdiImageOutline,
     mdiMagnifyPlus,
     mdiMapMarkerOutline,
+    mdiPanorama,
+    mdiPhoneRotateLandscape,
+    mdiRayStartArrow,
+    mdiStarOutline,
+    mdiTextBox,
+    mdiTimerOutline,
+    mdiWeightKilogram,
   } from '@mdi/js';
   import { t } from 'svelte-i18n';
   import InfoRow from './info-row.svelte';
 
   interface Props {
-    assets: AssetResponseDto[];
     asset: AssetResponseDto;
     isSelected: boolean;
     onSelectAsset: (asset: AssetResponseDto) => void;
     onViewAsset: (asset: AssetResponseDto) => void;
+    differingMetadataFields: DifferingMetadataFields;
+    showMore?: boolean;
+    intialVisibleCount?: number;
   }
 
-  let { assets, asset, isSelected, onSelectAsset, onViewAsset }: Props = $props();
+  let {
+    asset,
+    isSelected,
+    onSelectAsset,
+    onViewAsset,
+    differingMetadataFields,
+    showMore = false,
+    intialVisibleCount = 5,
+  }: Props = $props();
 
   let isFromExternalLibrary = $derived(!!asset.libraryId);
   let assetData = $derived(JSON.stringify(asset, null, 2));
-
   let locationParts = $derived([asset.exifInfo?.city, asset.exifInfo?.state, asset.exifInfo?.country].filter(Boolean));
 
   let timeZone = $derived(asset.exifInfo?.timeZone);
@@ -44,49 +68,23 @@
       : fromISODateTimeUTC(asset.localDateTime),
   );
 
-  const isDifferent = (getter: (asset: AssetResponseDto) => string | undefined): boolean => {
-    return new Set(assets.map((asset) => getter(asset))).size > 1;
-  };
-
-  const hasDifferentValues = $derived({
-    fileName: isDifferent((a) => a.originalFileName),
-    fileSize: isDifferent((a) => getFileSize(a)),
-    resolution: isDifferent((a) => getAssetResolution(a)),
-    originalPath: isDifferent((a) => a.originalPath ?? $t('unknown')),
-    date: isDifferent((a) => {
-      const tz = a.exifInfo?.timeZone;
-      const dt =
-        tz && a.exifInfo?.dateTimeOriginal
-          ? fromISODateTime(a.exifInfo.dateTimeOriginal, tz)
-          : fromISODateTimeUTC(a.localDateTime);
-      return dt?.toLocaleString({ month: 'short', day: 'numeric', year: 'numeric' }, { locale: $locale });
-    }),
-    time: isDifferent((a) => {
-      const tz = a.exifInfo?.timeZone;
-      const dt =
-        tz && a.exifInfo?.dateTimeOriginal
-          ? fromISODateTime(a.exifInfo.dateTimeOriginal, tz)
-          : fromISODateTimeUTC(a.localDateTime);
-      return dt?.toLocaleString(
-        {
-          hour: 'numeric',
-          minute: '2-digit',
-          second: '2-digit',
-          timeZoneName: tz ? 'shortOffset' : undefined,
-        },
-        { locale: $locale },
-      );
-    }),
-    location: isDifferent(
-      (a) => [a.exifInfo?.city, a.exifInfo?.state, a.exifInfo?.country].filter(Boolean).join(', ') || 'unknown',
+  // Ordered list of keys that differ, sliced based on show-more state
+  let visibleKeySet = $derived(
+    new Set(
+      METADATA_FIELD_KEYS.filter((k) => !!differingMetadataFields[k]).slice(
+        0,
+        showMore ? Number.POSITIVE_INFINITY : intialVisibleCount,
+      ),
     ),
-  });
+  );
 
-  const getBasePath = (fullpath: string, fileName: string): string => {
-    if (fileName && fullpath.endsWith(fileName)) {
-      return fullpath.slice(0, -(fileName.length + 1));
-    }
-    return fullpath;
+  const isVisible = (key: MetadataFieldKey): boolean => visibleKeySet.has(key);
+
+  const formatISODateToLocale = (iso: string): string => {
+    return fromISODateTimeUTC(iso).toLocaleString(
+      { month: 'short', day: 'numeric', year: 'numeric' },
+      { locale: $locale },
+    );
   };
 
   function truncateMiddle(path: string, maxLength: number = 50): string {
@@ -94,15 +92,23 @@
       return path;
     }
 
-    const start = Math.floor(maxLength / 2) - 2;
-    const end = Math.floor(maxLength / 2) - 2;
+    // Always preserve the last segment (filename + extension) at the end
+    const lastSlash = path.lastIndexOf('/');
+    const tail = lastSlash === -1 ? path : path.slice(lastSlash); // includes the leading '/'
 
-    return path.slice(0, Math.max(0, start)) + '...' + path.slice(Math.max(0, path.length - end));
+    // If the tail alone already fills the budget, fall back to symmetric truncation
+    if (tail.length >= maxLength - 3) {
+      const half = Math.floor((maxLength - 3) / 2);
+      return path.slice(0, half) + '...' + path.slice(-half);
+    }
+
+    const headLength = maxLength - 3 - tail.length;
+    return path.slice(0, headLength) + '...' + tail;
   }
 </script>
 
-<div class="min-w-60 transition-colors border rounded-lg flex-1">
-  <div class="relative w-full">
+<div class="relative w-full">
+  <div class="min-w-60 max-w-full min-w-0 overflow-hidden transition-colors border rounded-lg flex-1">
     <button
       type="button"
       onclick={() => onSelectAsset(asset)}
@@ -110,7 +116,7 @@
       aria-pressed={isSelected}
       aria-label={$t('keep')}
     >
-      <!-- THUMBNAIL-->
+      <!-- THUMBNAIL -->
       <img
         src={getAssetMediaUrl({ id: asset.id })}
         alt={$getAltText(toTimelineAsset(asset))}
@@ -168,70 +174,163 @@
       ? 'bg-success/15 dark:bg-[#001a06]'
       : 'bg-transparent'}"
   >
-    <InfoRow
-      icon={mdiImageOutline}
-      highlight={hasDifferentValues.fileName}
-      title={$t('file_name_with_value', { values: { file_name: asset.originalFileName ?? '' } })}
-    >
-      {asset.originalFileName}
-    </InfoRow>
+    <!-- FILE -->
+    {#if isVisible('originalFileName')}
+      <InfoRow icon={mdiFileImageOutline} title={$t('file_name_text')}>
+        {asset.originalFileName}
+      </InfoRow>
+    {/if}
+    {#if isVisible('originalPath')}
+      <InfoRow icon={mdiFolderOutline} title={$t('path')}>
+        {truncateMiddle(asset.originalPath) || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('fileSize')}
+      <InfoRow icon={mdiWeightKilogram} title={$t('file_size')}>
+        {getFileSize(asset)}
+      </InfoRow>
+    {/if}
+    {#if isVisible('resolution')}
+      <InfoRow icon={mdiFitToScreen} title={$t('resolution')}>
+        {getAssetResolution(asset) || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('fileCreatedAt')}
+      <InfoRow icon={mdiFileClockOutline} title={$t('created_at')}>
+        {formatISODateToLocale(asset.fileCreatedAt)}
+      </InfoRow>
+    {/if}
+    {#if isVisible('fileModifiedAt')}
+      <InfoRow icon={mdiFileEditOutline} title={$t('updated_at')}>
+        {formatISODateToLocale(asset.fileModifiedAt)}
+      </InfoRow>
+    {/if}
 
-    <InfoRow
-      icon={mdiFolderOutline}
-      highlight={hasDifferentValues.originalPath}
-      title={$t('full_path', { values: { path: asset.originalPath } })}
-    >
-      {truncateMiddle(getBasePath(asset.originalPath, asset.originalFileName)) || $t('unknown')}
-    </InfoRow>
+    <!-- DATE/TIME -->
+    {#if isVisible('dateTimeOriginal')}
+      <InfoRow icon={mdiCalendar} title={$t('date_time_original')}>
+        {#if dateTime}
+          {dateTime.toLocaleString(
+            {
+              month: 'short',
+              day: 'numeric',
+              year: 'numeric',
+              hour: 'numeric',
+              minute: '2-digit',
+              second: '2-digit',
+              timeZoneName: 'shortOffset',
+            },
+            { locale: $locale },
+          )}
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
+    {#if isVisible('timeZone')}
+      <InfoRow icon={mdiEarth} title={$t('timezone')}>
+        {dateTime?.offsetNameShort ?? $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('modifyDate')}
+      <InfoRow icon={mdiClockEditOutline} title={$t('modify_date')}>
+        {asset.exifInfo?.modifyDate ? formatISODateToLocale(asset.exifInfo.modifyDate) : $t('unknown')}
+      </InfoRow>
+    {/if}
 
-    <InfoRow icon={mdiFile} highlight={hasDifferentValues.fileSize} title={$t('file_size')}>
-      {getFileSize(asset)}
-    </InfoRow>
+    <!-- LOCATION -->
+    {#if isVisible('city') || isVisible('state') || isVisible('country')}
+      <InfoRow icon={mdiMapMarkerOutline} title={$t('location')}>
+        {#if locationParts.length > 0}
+          {locationParts.join(', ')}
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
+    {#if isVisible('latitude') || isVisible('longitude')}
+      <InfoRow icon={mdiCrosshairsGps} title={$t('gps')}>
+        {#if asset.exifInfo?.latitude != null && asset.exifInfo?.longitude != null}
+          {asset.exifInfo.latitude.toFixed(4)}, {asset.exifInfo.longitude.toFixed(4)}
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
 
-    <InfoRow icon={mdiFitToScreen} highlight={hasDifferentValues.resolution} title={$t('resolution')}>
-      {getAssetResolution(asset)}
-    </InfoRow>
+    <!-- CAMERA -->
+    {#if isVisible('make')}
+      <InfoRow icon={mdiCameraOutline} title={$t('make')}>
+        {asset.exifInfo?.make || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('model')}
+      <InfoRow icon={mdiCamera} title={$t('model')}>
+        {asset.exifInfo?.model || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('lensModel')}
+      <InfoRow icon={mdiCameraIris} title={$t('lens_model')}>
+        {asset.exifInfo?.lensModel || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('fNumber')}
+      <InfoRow icon={mdiCameraIris} title={$t('f_number')}>
+        {#if asset.exifInfo?.fNumber != null}
+          f/{asset.exifInfo.fNumber.toFixed(1)}
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
+    {#if isVisible('focalLength')}
+      <InfoRow icon={mdiRayStartArrow} title={$t('focal_length')}>
+        {#if asset.exifInfo?.focalLength != null}
+          {asset.exifInfo.focalLength} mm
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
+    {#if isVisible('iso')}
+      <InfoRow icon={mdiBrightness6} title={$t('iso')}>
+        {#if asset.exifInfo?.iso != null}
+          ISO {asset.exifInfo.iso}
+        {:else}
+          {$t('unknown')}
+        {/if}
+      </InfoRow>
+    {/if}
+    {#if isVisible('exposureTime')}
+      <InfoRow icon={mdiTimerOutline} title={$t('exposure_time')}>
+        {asset.exifInfo?.exposureTime || $t('unknown')}
+      </InfoRow>
+    {/if}
 
-    <InfoRow icon={mdiCalendar} highlight={hasDifferentValues.date} title={$t('date')}>
-      {#if dateTime}
-        {dateTime.toLocaleString(
-          {
-            month: 'short',
-            day: 'numeric',
-            year: 'numeric',
-          },
-          { locale: $locale },
-        )}
-      {:else}
-        {$t('unknown')}
-      {/if}
-    </InfoRow>
+    <!-- OTHER -->
+    {#if isVisible('description')}
+      <InfoRow icon={mdiTextBox} title={$t('description')}>
+        {asset.exifInfo?.description || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('rating')}
+      <InfoRow icon={mdiStarOutline} title={$t('rating')}>
+        {asset.exifInfo?.rating == null ? $t('unknown') : `${asset.exifInfo.rating} stars`}
+      </InfoRow>
+    {/if}
+    {#if isVisible('orientation')}
+      <InfoRow icon={mdiPhoneRotateLandscape} title={$t('orientation')}>
+        {asset.exifInfo?.orientation || $t('unknown')}
+      </InfoRow>
+    {/if}
+    {#if isVisible('projectionType')}
+      <InfoRow icon={mdiPanorama} title={$t('projection_type')}>
+        {asset.exifInfo?.projectionType || $t('unknown')}
+      </InfoRow>
+    {/if}
 
-    <InfoRow icon={mdiClock} highlight={hasDifferentValues.time} title={$t('time')}>
-      {#if dateTime}
-        {dateTime.toLocaleString(
-          {
-            hour: 'numeric',
-            minute: '2-digit',
-            second: '2-digit',
-            timeZoneName: timeZone ? 'shortOffset' : undefined,
-          },
-          { locale: $locale },
-        )}
-      {:else}
-        {$t('unknown')}
-      {/if}
-    </InfoRow>
-
-    <InfoRow icon={mdiMapMarkerOutline} highlight={hasDifferentValues.location} title={$t('location')}>
-      {#if locationParts.length > 0}
-        {locationParts.join(', ')}
-      {:else}
-        {$t('unknown')}
-      {/if}
-    </InfoRow>
-
-    <InfoRow icon={mdiBookmarkOutline} borderBottom={false} title={$t('albums')}>
+    <!-- Albums always shown -->
+    <InfoRow icon={mdiAlbum} borderBottom={false} title={$t('albums')}>
       {#await getAllAlbums({ assetId: asset.id })}
         {$t('scanning_for_album')}
       {:then albums}
